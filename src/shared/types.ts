@@ -198,6 +198,8 @@ export type SessionActivity = {
   /** Provider-supplied status line; null renders the default activity label. */
   statusText: string | null;
   canInterrupt: boolean;
+  /** The provider still accepts prompts on its existing process after the foreground response. */
+  canSteer?: boolean;
   /**
    * When this request was first marked as processing (client clock). Drives
    * the elapsed-time display and the stale `chat_subscribed` idle-ack guard.
@@ -233,6 +235,7 @@ export type MarkSessionIdle = (
 export type MarkSessionBackground = (
   sessionId: string,
   tasks: BackgroundTaskSummary[],
+  canSteer?: boolean,
 ) => void;
 
 /** Reads one session's current activity without subscribing to the map, for logic that runs on a websocket frame. */
@@ -251,6 +254,8 @@ export type SessionActivitySnapshot = {
   sessionId: string;
   statusText?: string | null;
   canInterrupt?: boolean;
+  /** True when the server confirms that this retained provider process accepts prompts. */
+  canSteer?: boolean;
   startedAt?: number;
   /** True when the server lists the session for its background tasks alone, with no chat run. */
   background?: boolean;

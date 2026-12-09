@@ -1207,6 +1207,11 @@ async function queryClaudeSDK(
   // turn's `result` does not end the run: the CLI reads them in a follow-up
   // turn of its own.
   const pendingSteerIds = new Set<string>();
+  const foregroundTools = new Map<string, string>();
+  let onToolProgress: (() => void) | undefined;
+  let nativeTurnActive = false;
+  let nativeTurnVersion = 0;
+  let preempting = false;
   let steerFollowUpTimer: ReturnType<typeof setTimeout> | null = null;
   let idleReleaseTimer: ReturnType<typeof setTimeout> | null = null;
   // The client is told the turn is over as soon as `result` lands, even though
@@ -1306,18 +1311,73 @@ async function queryClaudeSDK(
   // still owns the activeSessions entry (or was superseded by a newer run).
   let queryInstance: ClaudeQuery | null = null;
 
-  // Delivers a message into this run while its turn is going. Priority `next`
-  // makes the CLI read it at the next tool-call boundary, without stopping the
-  // turn; a turn that ends before one runs it as a follow-up turn instead.
-  // Refused once the turn has been reported complete: the client then sends
-  // it as an ordinary new turn.
+  // The SDK can take another prompt on the same stream when the preceding
+  // turn ended but background work kept the process open.
+  const canWriteSteering = () => {
+    const entry = sessionKey() ? getSession(sessionKey()!) : undefined;
+    return entry?.instance === queryInstance && entry.status === 'active'
+      && !entry.inputReleased && !entry.releaseDeferred
+      && (!turnCompleteSent || heldForBackgroundWork);
+  };
+  // Queue the message first so the CLI can read it as soon as the current
+  // step yields. Mirror Send Now by preserving detachable tools, or by
+  // interrupting the current turn when it cannot yield on its own.
+  const preemptForSteer = async (messageId: string) => {
+    const instance = queryInstance;
+    if (!instance || !nativeTurnActive || preempting) return;
+
+    const version = nativeTurnVersion;
+    const stillWaiting = () => canWriteSteering() && nativeTurnActive
+      && nativeTurnVersion === version && pendingSteerIds.has(messageId);
+    preempting = true;
+    try {
+      const tryBackground = async (id: string) => {
+        try { return (await instance.backgroundTasks?.(id)) === true; }
+        catch { return false; }
+      };
+      const toolIds = [...foregroundTools.keys()];
+      const detachable = toolIds.filter((id) => ['Bash', 'Agent', 'Task'].includes(foregroundTools.get(id) ?? ''));
+      const moved = new Set<string>();
+      await Promise.all(detachable.map(async (id) => { if (await tryBackground(id)) moved.add(id); }));
+
+      // Some tools announce their task only after a few seconds. Wait for
+      // registration if the first control call got there before Claude did.
+      const awaitingRegistration = detachable.filter((id) => !moved.has(id) && foregroundTools.has(id));
+      if (instance.backgroundTasks && awaitingRegistration.length && stillWaiting()) {
+        const registered = (id: string) => backgroundWork.outstanding(sessionKey()!).some((task) => task.toolUseId === id);
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            clearTimeout(timeout);
+            onToolProgress = undefined;
+            resolve();
+          };
+          const timeout = setTimeout(done, 4_000);
+          timeout.unref?.();
+          onToolProgress = () => {
+            if (!stillWaiting() || awaitingRegistration.every((id) => !foregroundTools.has(id) || registered(id))) done();
+          };
+          onToolProgress();
+        });
+        await Promise.all(awaitingRegistration.map(async (id) => {
+          if (stillWaiting() && foregroundTools.has(id) && await tryBackground(id)) moved.add(id);
+        }));
+      }
+      if (stillWaiting() && (toolIds.length === 0 || toolIds.some((id) => foregroundTools.has(id) && !moved.has(id)))) {
+        await instance.interrupt();
+      }
+    } catch (error) {
+      // The prompt was already submitted. Leave it in the CLI's queue.
+      console.warn('[Claude SDK] Could not preempt the current step:', errorMessage(error));
+    } finally {
+      preempting = false;
+    }
+  };
   const steerIntoTurn: SteerInput = async ({ command: steerCommand, images, files, messageId, priority }) => {
-    if (turnCompleteSent) {
+    if (!canWriteSteering()) {
       return false;
     }
     const [steerMessage] = await buildPromptMessages(steerCommand, images, files, options.cwd);
-    // Reading attachments takes a moment; the turn may have ended meanwhile.
-    if (turnCompleteSent || !steerMessage) {
+    if (!canWriteSteering() || !steerMessage) {
       return false;
     }
     pendingSteerIds.add(messageId);
@@ -1326,8 +1386,18 @@ async function queryClaudeSDK(
     if (!pushed) {
       pendingSteerIds.delete(messageId);
       steeredMessageIds.delete(messageId);
+      return false;
     }
-    return pushed;
+    if (turnCompleteSent) {
+      turnCompleteSent = false;
+      assistantBudgetSent = false;
+      scheduleRelease();
+      ws.send(createNormalizedMessage({
+        kind: 'chat_run_started', provider: 'claude', sessionId: capturedSessionId || sessionId || null,
+      }));
+    }
+    if (priority === 'now') void preemptForSteer(messageId);
+    return true;
   };
 
   try {
@@ -1362,6 +1432,9 @@ async function queryClaudeSDK(
     // whether — Claude actually took it in; the run loop below drops every
     // other echo, so nothing else changes on screen.
     sdkOptions.extraArgs = { ...(sdkOptions.extraArgs || {}), 'replay-user-messages': null };
+    // CloudCLI exposes per-task Stop and can safely preserve those tasks when
+    // the current response is interrupted to make room for a follow-up.
+    sdkOptions.perTaskStopAffordance = true;
 
     // Every turn uses streaming input so stdin stays open past the turn's
     // `result`. The message list is reusable, but each query attempt needs its
@@ -1573,9 +1646,13 @@ async function queryClaudeSDK(
       // The turn is done as far as the client is concerned.
       const abortPending = sessionKey() ? abortedSessionIds.has(sessionKey()) : false;
       const stillOutstanding = backgroundWork.hasOutstanding(sessionKey()!);
+      const holdForTurn = sawTaskEventThisTurn ? stillOutstanding : backgroundWorkPending || stillOutstanding;
       if (!turnCompleteSent && !abortPending) {
         turnCompleteSent = true;
-        ws.send(createCompleteMessage({ provider: 'claude', sessionId: capturedSessionId || sessionId || null, exitCode: 0 }));
+        ws.send({
+          ...createCompleteMessage({ provider: 'claude', sessionId: capturedSessionId || sessionId || null, exitCode: 0 }),
+          ...(holdForTurn && getSession(sessionKey()!)?.inputReleased === false ? { canSteer: true } : {}),
+        });
         notifyRunStopped({
           userId: ws?.userId || null,
           provider: 'claude',
@@ -1610,7 +1687,6 @@ async function queryClaudeSDK(
       // `startsBackgroundWork`, but the CLI runs it in the foreground and
       // it has settled before this `result` — holding for it kept a process
       // alive for the full ceiling with nothing outstanding.
-      const holdForTurn = sawTaskEventThisTurn ? stillOutstanding : backgroundWorkPending || stillOutstanding;
       backgroundWorkPending = false;
       sawTaskEventThisTurn = false;
       if (holdForTurn) {
@@ -1649,6 +1725,20 @@ async function queryClaudeSDK(
     for await (const rawMessage of queryInstance) {
       const message = rawMessage as AnyRecord;
       measureOutput(message);
+      if (message.type === 'system' && message.subtype === 'session_state_changed') {
+        nativeTurnActive = message.state === 'running' || message.state === 'requires_action';
+      } else if (!message.parent_tool_use_id && (message.type === 'assistant' || message.type === 'stream_event')) {
+        nativeTurnActive = true;
+      }
+      if (!message.parent_tool_use_id && Array.isArray(message.message?.content)) {
+        for (const block of message.message.content) {
+          if (message.type === 'assistant' && block?.type === 'tool_use' && typeof block.id === 'string') {
+            foregroundTools.set(block.id, block.name);
+          } else if (message.type === 'user' && block?.type === 'tool_result') {
+            foregroundTools.delete(block.tool_use_id);
+          }
+        }
+      }
       if (message.type === 'system' && message.subtype === 'init' && typeof message.permissionMode === 'string') {
         sdkOptions.permissionMode = message.permissionMode;
         if (sessionId && context.onPermissionModeApplied) {
@@ -1689,6 +1779,7 @@ async function queryClaudeSDK(
       if (message.type === 'user' && message.isReplay === true) {
         const echoedId = typeof message.uuid === 'string' ? message.uuid : '';
         pendingSteerIds.delete(echoedId);
+        onToolProgress?.();
         if (steeredMessageIds.has(echoedId)) {
           if (steerFollowUpTimer && pendingSteerIds.size === 0) {
             clearTimeout(steerFollowUpTimer);
@@ -1791,6 +1882,9 @@ async function queryClaudeSDK(
       }
 
       if (message.type === 'result') {
+        nativeTurnActive = false;
+        nativeTurnVersion += 1;
+        foregroundTools.clear();
         const abortPending = sessionKey() ? abortedSessionIds.has(sessionKey()) : false;
         if (pendingSteerIds.size > 0 && !abortPending) {
           // The turn ended before Claude reached a tool-call boundary, so the
@@ -1805,6 +1899,7 @@ async function queryClaudeSDK(
         // Background activity after the turn — push the countdown back out.
         scheduleRelease();
       }
+      onToolProgress?.();
     }
 
     // Clean up session on completion — only while this run still owns the map
@@ -1984,7 +2079,7 @@ async function abortClaudeSDKSession(sessionId: string) {
  */
 async function steerClaudeSDKSession(sessionId: string, command: string, options: AnyRecord = {}) {
   const session = getSession(sessionId);
-  if (!session || session.status !== 'active' || !session.steerInput) {
+  if (!session || session.status !== 'active' || session.inputReleased || !session.steerInput) {
     return false;
   }
   const messageId = typeof options.messageId === 'string' && options.messageId
@@ -2270,6 +2365,10 @@ export const claudeRuntime = {
     listPending: getPendingApprovalsForSession,
   },
   listBackgroundWork: listClaudeSDKBackgroundWork,
+  canSteer(sessionId: string): boolean {
+    const session = getSession(sessionId);
+    return Boolean(session?.status === 'active' && session.steerInput && !session.inputReleased && !session.releaseDeferred);
+  },
   stopBackgroundTask: stopClaudeSDKTask,
   askSideQuestion,
   steer: steerClaudeSDKSession,

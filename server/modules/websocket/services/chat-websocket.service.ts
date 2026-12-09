@@ -652,21 +652,18 @@ async function handleChatSteer(
   const run = chatRunRegistry.getRun(sessionId);
   let steered = false;
   try {
-    steered = run?.status === 'running'
+    steered = run
       ? await dependencies.runtime.steer(provider, sessionId, content, {
         images: attachments.filter(isImageAttachmentDescriptor),
         files: attachments.filter((descriptor) => !isImageAttachmentDescriptor(descriptor)),
         messageId,
-        priority: data.fromQueue === true ? 'now' : 'next',
+        priority: data.fromQueue === true || data.priority === 'now' ? 'now' : 'next',
       })
       : false;
-  } catch (error) {
-    if (candidate) {
-      sessionDraftsDb.restoreQueuedMessage(candidate);
-      sendProtocolError(ws, 'STEER_UNAVAILABLE', 'The queued message could not be delivered and remains queued.', sessionId, { messageId });
-      return;
-    }
-    throw error;
+  } catch {
+    if (candidate) sessionDraftsDb.restoreQueuedMessage(candidate);
+    sendProtocolError(ws, 'STEER_UNAVAILABLE', 'This message could not be delivered to the active run.', sessionId, { messageId });
+    return;
   }
 
   if (!steered) {

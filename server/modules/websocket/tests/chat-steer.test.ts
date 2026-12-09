@@ -33,7 +33,7 @@ type SteerCall = { provider: string; sessionId: string; command: string; options
  * `running` decides whether the session has a chat run in progress.
  */
 async function withGateway(
-  { accepts, running }: { accepts: boolean | Error; running: boolean },
+  { accepts, running, held = false }: { accepts: boolean | Error; running: boolean; held?: boolean },
   runTest: (context: { socket: ReturnType<typeof createFakeSocket>; steers: SteerCall[] }) => Promise<void>,
 ): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
@@ -49,14 +49,15 @@ async function withGateway(
 
   try {
     sessionsDb.createAppSession(SESSION_ID, 'claude', tempDirectory);
-    if (running) {
-      chatRunRegistry.startRun({
+    if (running || held) {
+      const run = chatRunRegistry.startRun({
         appSessionId: SESSION_ID,
         provider: 'claude',
         providerSessionId: null,
         connection: null,
         userId: 1,
       });
+      if (held) run?.writer.sendComplete({ exitCode: 0 });
     }
 
     handleChatConnection(
@@ -68,6 +69,11 @@ async function withGateway(
           steer: async (provider: string, sessionId: string, command: string, options: AnyRecord) => {
             steers.push({ provider, sessionId, command, options });
             if (accepts instanceof Error) throw accepts;
+            if (held && accepts) {
+              chatRunRegistry.getRun(sessionId)?.writer.send({
+                kind: 'chat_run_started', sessionId, provider: 'claude',
+              });
+            }
             return accepts;
           },
         } as never,
@@ -90,6 +96,22 @@ async function withGateway(
 
 /** The handler is async and the socket listener does not await it. */
 const settle = () => new Promise((resolve) => { setTimeout(resolve, 30); });
+
+test('now-priority input reopens a held run with the same stream cursor', async () => {
+  await withGateway({ accepts: true, running: false, held: true }, async ({ socket, steers }) => {
+    const run = chatRunRegistry.getRun(SESSION_ID);
+    assert.ok(run);
+    const finishedSeq = run.lastSeq;
+    socket.emit('message', JSON.stringify({ type: 'chat.steer', sessionId: SESSION_ID, messageId: MESSAGE_ID, content: 'change course', priority: 'now' }));
+    await settle();
+
+    assert.equal(steers[0]?.options.priority, 'now');
+    assert.equal(chatRunRegistry.getRun(SESSION_ID), run);
+    assert.equal(run.status, 'running');
+    assert.equal(run.lastSeq, finishedSeq + 1);
+    assert.ok(socket.frames.some((frame) => frame.kind === 'chat_steer_accepted'));
+  });
+});
 
 test('moving a queued card to steering claims it once even with duplicate clicks', async () => {
   await withGateway({ accepts: true, running: true }, async ({ socket, steers }) => {

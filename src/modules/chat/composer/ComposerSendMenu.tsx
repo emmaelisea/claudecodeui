@@ -80,10 +80,8 @@ export default function ComposerSendMenu({ state, hasInput, hasText = hasInput, 
   const queueDescription = state === 'responding'
     ? t('sendMenu.queue.descriptionResponding', { defaultValue: 'Send when this turn ends' })
     : t('sendMenu.queue.descriptionBackground', { defaultValue: 'Send when the background work ends' });
-  // Enter only queues while a turn is written; during background work it
-  // opens the "send anyway?" confirm dialog instead, so Queue gets no hint
-  // there, matching that row's own description above.
-  const queueShortcut = state === 'responding'
+  // On a writable Claude run Enter goes to the provider, not the app queue.
+  const queueShortcut = state === 'responding' && !supportsSteering
     ? (sendByCtrlEnter ? (isApplePlatform ? '⌘↵' : 'Ctrl+↵') : '↵')
     : null;
   // Esc stops a running turn; background work has no key for Send anyway,
@@ -121,16 +119,14 @@ export default function ComposerSendMenu({ state, hasInput, hasText = hasInput, 
             trailing={queueShortcut ? <ShortcutHint>{queueShortcut}</ShortcutHint> : undefined}
             onSelect={() => select('queue')}
           />
-          {state === 'responding' && supportsSteering && (
-            // Right under Queue: both send the message to this session, and
-            // differ only in when it is read. The first row stays Queue, so a
-            // tap that lands early still does the safe thing.
+          {supportsSteering && (
             <ComposerMenuItem
               disabled={!hasInput}
               isSelected={false}
               role="menuitem"
-              label={t('sendMenu.steer.label', { defaultValue: 'Steer' })}
-              description={t('sendMenu.steer.description', { defaultValue: 'Send into this turn; read at the next tool call' })}
+              label={t('input.queue.steerNow')}
+              description={t('input.queue.steerNowDescription')}
+              trailing={<ShortcutHint>{isApplePlatform ? '⌘↵' : 'Ctrl+↵'}</ShortcutHint>}
               onSelect={() => select('steer')}
             />
           )}

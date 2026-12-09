@@ -21,6 +21,7 @@ const backgroundTasksKey = (tasks: readonly BackgroundTaskSummary[] | undefined)
 const sessionActivitiesMatch = (left: SessionActivity, right: SessionActivity): boolean =>
   left.statusText === right.statusText
   && left.canInterrupt === right.canInterrupt
+  && Boolean(left.canSteer) === Boolean(right.canSteer)
   && left.startedAt === right.startedAt
   && Boolean(left.background) === Boolean(right.background)
   && backgroundTasksKey(left.tasks) === backgroundTasksKey(right.tasks);
@@ -125,7 +126,7 @@ export function useSessionProtection() {
     });
   }, []);
 
-  const markSessionBackground = useCallback<MarkSessionBackground>((sessionId, tasks) => {
+  const markSessionBackground = useCallback<MarkSessionBackground>((sessionId, tasks, canSteer) => {
     setProcessingSessions((prev) => {
       const existing = prev.get(sessionId);
       if (tasks.length === 0) {
@@ -140,6 +141,7 @@ export function useSessionProtection() {
       const next: SessionActivity = {
         statusText: null,
         canInterrupt: false,
+        ...((canSteer ?? existing?.canSteer) ? { canSteer: true } : {}),
         startedAt: Math.min(...tasks.map((task) => task.startedAt)),
         background: true,
         tasks,
@@ -192,6 +194,7 @@ export function useSessionProtection() {
           statusText:
             snapshot.statusText !== undefined ? snapshot.statusText : existing?.statusText ?? null,
           canInterrupt: snapshot.canInterrupt ?? existing?.canInterrupt ?? true,
+          ...(snapshot.canSteer ? { canSteer: true } : {}),
           startedAt: snapshotStartedAt ?? existing?.startedAt ?? now,
           ...(snapshot.background ? { background: true } : {}),
           ...(snapshot.tasks ? { tasks: snapshot.tasks } : {}),

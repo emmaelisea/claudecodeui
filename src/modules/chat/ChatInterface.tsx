@@ -191,8 +191,7 @@ function ChatInterface({
     newSessionTrigger,
     currentSessionId,
   });
-  // A detected CLI process can be busy without a chat run the server can steer.
-  const canSteerSession = supportsSteering && canAbortSession && isConnected;
+  const canSteerSession = supportsSteering && (canAbortSession || sessionActivity?.canSteer === true) && isConnected;
 
   // Brand-new conversation: the composer allocated a stable session id via
   // the session gateway before the first send. Record it locally and put it

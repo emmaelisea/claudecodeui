@@ -4,8 +4,6 @@ import type { PendingSteer } from '@/shared/types';
 
 type SteeredMessageCardProps = {
   steer: PendingSteer;
-  /** The provider's display name, e.g. "Claude". */
-  providerLabel: string;
 };
 
 /**
@@ -14,7 +12,7 @@ type SteeredMessageCardProps = {
  * already in the agent's input. The card goes away when the agent reads it and
  * it appears in the transcript, where it was read.
  */
-export default function SteeredMessageCard({ steer, providerLabel }: SteeredMessageCardProps) {
+export default function SteeredMessageCard({ steer }: SteeredMessageCardProps) {
   const { t } = useTranslation('chat');
   const attachmentCount = steer.uploadedAttachments.length || steer.attachments.length;
 
@@ -29,9 +27,7 @@ export default function SteeredMessageCard({ steer, providerLabel }: SteeredMess
             <span className="normal-case text-muted-foreground/70" role="status">
               · {steer.status === 'sending'
                 ? t('input.steer.sending', { defaultValue: 'Sending…' })
-                : steer.fromQueue
-                  ? t('input.queue.steerAccepted')
-                  : t('input.steer.willRead', { provider: providerLabel, defaultValue: '{{provider}} reads it at its next tool call' })}
+                : t('input.queue.steerAccepted')}
             </span>
           </div>
           <p className="mt-0.5 max-h-28 overflow-y-auto whitespace-pre-wrap break-words text-sm text-foreground/90">

@@ -18,6 +18,7 @@ type RunningSessionApiItem = {
   startedAt?: unknown;
   statusText?: unknown;
   canInterrupt?: unknown;
+  canSteer?: unknown;
   background?: unknown;
   tasks?: unknown;
 };
@@ -154,6 +155,7 @@ export function SessionProtectionProvider({ children }: { children: ReactNode })
               startedAt: parseStartedAt(session.startedAt),
               statusText: typeof session.statusText === 'string' ? session.statusText : undefined,
               canInterrupt: typeof session.canInterrupt === 'boolean' ? session.canInterrupt : undefined,
+              canSteer: session.canSteer === true,
               background: session.background === true,
               tasks: parseBackgroundTasks(session.tasks),
             };

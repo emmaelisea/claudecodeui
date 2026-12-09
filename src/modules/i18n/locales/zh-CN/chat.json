@@ -145,6 +145,8 @@
     "hintText": {
       "ctrlEnter": "Ctrl+Enter 发送 • Shift+Enter 换行 • Tab 切换模式 • / 斜杠命令",
       "enter": "Enter 发送 • Shift+Enter 换行 • Tab 切换模式 • / 斜杠命令",
+      "steer": "Enter 当前工具完成后读入 • Ctrl+Enter 立即引导",
+      "steerNow": "Ctrl+Enter 立即引导",
       "queue": "Enter 排队发送下一条消息",
       "appendQueued": "Enter 添加到排队消息"
     },
@@ -154,7 +156,7 @@
     "scrollToBottom": "滚动到底部",
     "queue": {
       "steerNow": "立即引导",
-      "steerNowDescription": "立即将这条排队消息交给当前任务",
+      "steerNowDescription": "立即将消息交给 Claude，可能中断当前步骤。",
       "steerAccepted": "已交给 Claude，等待读取",
       "sendNext": "排队发送下一条消息",
       "append": "添加到排队消息",

@@ -34,6 +34,8 @@ type Scripted = {
   /** Every message the runtime wrote to the CLI's stdin, in order. */
   stdin: AnyRecord[];
   permissionModes: string[];
+  backgrounded: string[];
+  interrupts: number;
   /** The options the runtime started the query with. */
   options: () => AnyRecord | null;
 };
@@ -50,7 +52,10 @@ function createScriptedQuery(): { createQuery: NonNullable<ProviderRuntimeContex
     end: () => { queue.push(null); wake?.(); },
     released: () => released,
     stdin,
-    permissionModes: [],    options: () => startedWith,
+    permissionModes: [],
+    backgrounded: [],
+    interrupts: 0,
+    options: () => startedWith,
   };
 
   const createQuery: NonNullable<ProviderRuntimeContext['createQuery']> = ({ prompt, options }) => {
@@ -79,7 +84,11 @@ function createScriptedQuery(): { createQuery: NonNullable<ProviderRuntimeContex
 
     return Object.assign(iterator, {
       setPermissionMode: async (mode: string) => { script.permissionModes.push(mode); },
-      interrupt: async () => {},
+      interrupt: async () => { script.interrupts += 1; },
+      backgroundTasks: async (id: string) => {
+        script.backgrounded.push(id);
+        return id === 'detachable' || (id === 'late' && script.backgrounded.length > 1);
+      },
       stopTask: async () => {},
     });
   };
@@ -127,9 +136,9 @@ async function waitFor(condition: () => boolean): Promise<void> {
 }
 
 const init = () => ({ type: 'system', subtype: 'init', session_id: NATIVE_ID });
-const toolUse = (id: string) => ({
+const toolUse = (id: string, name = 'Bash') => ({
   type: 'assistant', session_id: NATIVE_ID, parent_tool_use_id: null,
-  message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'sleep 4' } }] },
+  message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input: { command: 'sleep 4' } }] },
 });
 const toolResult = (id: string) => ({
   type: 'user', session_id: NATIVE_ID, parent_tool_use_id: null,
@@ -236,6 +245,28 @@ test('a steer is refused for a session with no live run', async () => {
   assert.equal(await steerClaudeSDKSession('no-such-session', 'hello', { messageId: STEER_ID }), false);
 });
 
+test('a held background session takes immediate input on the original process', async () => {
+  await withRun(async ({ script, sent }) => {
+    script.emit(init());
+    script.emit({ type: 'system', subtype: 'task_started', task_id: 'task-1', tool_use_id: 'tool-1', description: 'test runner', task_type: 'local_agent' });
+    script.emit(result());
+    await waitFor(() => sent.some((message) => message.kind === 'complete'));
+
+    assert.equal(await steerClaudeSDKSession(SESSION_ID, 'review the test so far', { messageId: STEER_ID, priority: 'now' }), true);
+    await waitFor(() => script.stdin.length === 2);
+    assert.equal(script.stdin[1].priority, 'now');
+    assert.equal(script.released(), false);
+    assert.equal(sent.filter((message) => message.kind === 'chat_run_started').length, 1);
+
+    script.emit(init());
+    script.emit(echo(STEER_ID, 'review the test so far'));
+    script.emit(result());
+    await waitFor(() => sent.filter((message) => message.kind === 'complete').length === 2);
+    assert.equal(userTexts(sent).length, 1);
+    assert.equal(script.released(), false, 'the original background task is still alive');
+  });
+});
+
 test('an immediate steer uses the CLI now priority', async () => {
   await withRun(async ({ script }) => {
     script.emit(init());
@@ -244,6 +275,54 @@ test('an immediate steer uses the CLI now priority', async () => {
     await waitFor(() => script.stdin.length === 2);
     assert.equal(script.stdin[1].priority, 'now');
     script.emit(echo(STEER_ID, 'change course now'));
+    script.emit(result());
+  });
+});
+
+test('immediate steering backgrounds a foreground tool when it can move', async () => {
+  await withRun(async ({ script, sent }) => {
+    script.emit(init());
+    script.emit(toolUse('detachable'));
+    await waitFor(() => sent.some((message) => message.toolId === 'detachable'));
+    assert.equal(await steerClaudeSDKSession(SESSION_ID, 'quick question', { messageId: STEER_ID, priority: 'now' }), true);
+    await waitFor(() => script.backgrounded.length === 1);
+    assert.deepEqual(script.backgrounded, ['detachable']);
+    assert.equal(script.interrupts, 0);
+    assert.equal(script.options()?.perTaskStopAffordance, true);
+    script.emit(echo(STEER_ID, 'quick question'));
+    script.emit(result());
+  });
+});
+
+test('immediate steering interrupts an active tool that cannot move and keeps the prompt queued in Claude', async () => {
+  await withRun(async ({ script, sent }) => {
+    script.emit(init());
+    script.emit(toolUse('blocking', 'Read'));
+    await waitFor(() => sent.some((message) => message.toolId === 'blocking'));
+    assert.equal(await steerClaudeSDKSession(SESSION_ID, 'change course', { messageId: STEER_ID, priority: 'now' }), true);
+    await waitFor(() => script.interrupts === 1);
+    assert.equal(script.stdin[1]?.uuid, STEER_ID);
+    script.emit(result());
+    script.emit(init());
+    script.emit(echo(STEER_ID, 'change course'));
+    script.emit(result());
+    await waitFor(() => sent.some((message) => message.kind === 'complete'));
+    assert.equal(userTexts(sent).length, 1);
+  });
+});
+
+test('immediate steering can background a tool that registers after the click', async () => {
+  await withRun(async ({ script, sent }) => {
+    script.emit(init());
+    script.emit(toolUse('late'));
+    await waitFor(() => sent.some((message) => message.toolId === 'late'));
+    assert.equal(await steerClaudeSDKSession(SESSION_ID, 'check progress', { messageId: STEER_ID, priority: 'now' }), true);
+    await waitFor(() => script.backgrounded.length === 1);
+
+    script.emit({ type: 'system', subtype: 'task_started', task_id: 'task-late', tool_use_id: 'late', task_type: 'local_bash', description: 'test' });
+    await waitFor(() => script.backgrounded.length === 2);
+    assert.equal(script.interrupts, 0);
+    script.emit(echo(STEER_ID, 'check progress'));
     script.emit(result());
   });
 });

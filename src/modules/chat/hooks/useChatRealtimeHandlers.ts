@@ -112,8 +112,9 @@ export function useChatRealtimeHandlers({
     // launched that are still running, or nothing, which marks it idle. The
     // store's records are what the transcript's cards fold their live status
     // from, so this reads the same answer they draw.
-    const reportRemainingBackgroundWork = (sid: string) => {
-      onSessionBackground?.(sid, collectRunningBackgroundTasks(normalizedToChatMessages(sessionStore.getMessages(sid))));
+    const reportRemainingBackgroundWork = (sid: string, canSteer?: boolean) => {
+      const tasks = collectRunningBackgroundTasks(normalizedToChatMessages(sessionStore.getMessages(sid)));
+      onSessionBackground?.(sid, tasks, canSteer);
     };
 
     const handleEvent = (msg: ServerEvent) => {
@@ -193,7 +194,7 @@ export function useChatRealtimeHandlers({
         }
 
         case 'chat_run_started': {
-          if (sid) onSessionProcessing?.(sid);
+          if (sid) onSessionProcessing?.(sid, { canInterrupt: true, statusText: null });
           return;
         }
 
@@ -374,7 +375,7 @@ export function useChatRealtimeHandlers({
           // open for them — and any other leaves it idle. An abort releases
           // the CLI and takes that work down with it.
           if (sid && !msg.aborted) {
-            reportRemainingBackgroundWork(sid);
+            reportRemainingBackgroundWork(sid, msg.canSteer === true);
           } else {
             onSessionIdle?.(sid);
           }

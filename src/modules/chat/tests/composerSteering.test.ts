@@ -96,13 +96,14 @@ const steer = async (view: View, text: string, files: File[] = []) => {
   });
 };
 
-/** Types the message and presses Enter. */
-const submit = async (view: View, text: string) => {
+/** Types the message and submits it with the composer's default action. */
+const submit = async (view: View, text: string, queue = false) => {
   await act(async () => {
     view.result.current.setInput(text);
   });
   await act(async () => {
-    await view.result.current.handleSubmit({ preventDefault: () => undefined } as never);
+    if (queue) await view.result.current.handleSendMenuChoice('queue');
+    else await view.result.current.handleSubmit({ preventDefault: () => undefined } as never);
   });
 };
 
@@ -110,7 +111,7 @@ const steerFrames = (sent: Array<Record<string, unknown>>) => sent.filter((frame
 
 test('steering a queued card leaves its durable record until the server accepts it', async () => {
   const { view, sent } = render();
-  await submit(view, 'queued correction');
+  await submit(view, 'queued correction', true);
   assert.equal(view.result.current.queuedDraft?.content, 'queued correction');
   await act(async () => { view.result.current.setInput('still typing'); });
   act(() => view.result.current.steerQueuedDraft());
@@ -128,7 +129,7 @@ test('steering a queued card leaves its durable record until the server accepts 
 
 test('a queued card is cleared even when the delivery echo arrives before the acceptance', async () => {
   const { view, sent } = render();
-  await submit(view, 'queued correction');
+  await submit(view, 'queued correction', true);
   act(() => view.result.current.steerQueuedDraft());
   const [frame] = steerFrames(sent);
   queued.delete('session-1'); // the server consumed the durable queue
@@ -163,6 +164,7 @@ test('Steer from the send menu sends the message into the running turn', async (
   assert.equal(frames.length, 1);
   assert.equal(frames[0].sessionId, 'session-1');
   assert.equal(frames[0].content, 'use the other file');
+  assert.equal(frames[0].priority, 'now');
   assert.match(String(frames[0].messageId), UUID_PATTERN, 'the id becomes its transcript uuid');
   assert.deepEqual((frames[0].options as Record<string, unknown>).attachments, [{ name: 'notes.txt', path: '/uploads/notes.txt' }]);
 
@@ -241,12 +243,28 @@ test('a message the agent read before the run ended is not restored', async () =
   assert.equal(view.result.current.input, '');
 });
 
-test('Enter during a turn still queues, as before', async () => {
+test('Enter uses the live Claude queue and explicit Queue still waits for the whole turn', async () => {
   const { view, sent } = render();
-  await submit(view, 'after this');
+  await submit(view, 'after the tool');
+  assert.equal(steerFrames(sent)[0]?.priority, 'next');
+  assert.equal(queued.size, 0);
 
-  assert.equal(steerFrames(sent).length, 0);
+  await submit(view, 'after this', true);
+  assert.equal(steerFrames(sent).length, 1);
   assert.equal(queued.get('session-1')?.content, 'after this');
+});
+
+test('Ctrl+Enter promotes the waiting message and puts the draft behind it', async () => {
+  const { view, sent } = render();
+  await submit(view, 'queued correction', true);
+  act(() => view.result.current.setInput('second thought'));
+  await act(async () => {
+    view.result.current.handleKeyDown({ key: 'Enter', ctrlKey: true, nativeEvent: {}, preventDefault() {} } as never);
+  });
+  assert.deepEqual(steerFrames(sent).map((frame) => [frame.content, frame.fromQueue ? 'now' : frame.priority]), [
+    ['queued correction', 'now'],
+    ['second thought', 'next'],
+  ]);
 });
 
 test('a provider that cannot steer queues even when Steer is asked for', async () => {
@@ -266,9 +284,16 @@ test('a slash command is a turn of its own, so Steer queues it', async () => {
 });
 
 test('Steer chosen just as the turn ended sends the message as the next turn', async () => {
-  const { view, sent } = render({ isLoading: false });
+  const { view, sent } = render({ isLoading: false, supportsSteering: false });
   await steer(view, 'hello');
 
   assert.equal(steerFrames(sent).length, 0);
   assert.equal(sent.filter((frame) => frame.type === 'chat.send').length, 1);
+});
+
+test('a retained background run can take the next prompt without replacing its process', async () => {
+  const { view, sent } = render({ isLoading: false });
+  await steer(view, 'how far along is the test?');
+  assert.equal(steerFrames(sent)[0]?.priority, 'now');
+  assert.equal(sent.filter((frame) => frame.type === 'chat.send').length, 0);
 });

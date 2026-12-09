@@ -133,7 +133,7 @@ type SubmitOptions = {
    * (read at the agent's next tool call) instead of queueing it for after.
    * Falls through to the ordinary send when no turn is running any more.
    */
-  steerIntoTurn?: boolean;
+  steerPriority?: 'now' | 'next';
 };
 
 const createFakeSubmitEvent = () => {
@@ -1099,7 +1099,7 @@ export function useChatComposerState({
   // composer at once, as a sent message does, and waits as a card until the
   // agent reads it. Attachments must already be uploaded.
   const steerIntoRunningTurn = useCallback(
-    (message: { content: string; attachments: File[]; uploadedAttachments: unknown[] }, steerSessionKey: string, submittedScope: string | null, submittedRevision: number) => {
+    (message: { content: string; attachments: File[]; uploadedAttachments: unknown[] }, steerSessionKey: string, submittedScope: string | null, submittedRevision: number, priority: 'now' | 'next') => {
       const messageId = createSteerMessageId();
       updatePendingSteers((current) => [...current, {
         messageId,
@@ -1109,13 +1109,18 @@ export function useChatComposerState({
         uploadedAttachments: message.uploadedAttachments,
         status: 'sending',
       }]);
-      sendMessage({
+      const sent = sendMessage({
         type: 'chat.steer',
         sessionId: steerSessionKey,
         messageId,
         content: message.content,
+        priority,
         options: { attachments: message.uploadedAttachments },
-      });
+      }) !== false;
+      if (!sent) {
+        updatePendingSteers((current) => current.filter((steer) => steer.messageId !== messageId));
+        return false;
+      }
       recordSentMessage(message.content, steerSessionKey);
       // Attachments are not kept per chat: the steered ones leave even when another chat is open now.
       setAttachedFiles((files) => files.filter((file) => !message.attachments.includes(file)));
@@ -1137,6 +1142,7 @@ export function useChatComposerState({
         && readInputRevision(submittedScope) === submittedRevision && readDraftText(submittedScope) === message.content) {
         writeDraftText(submittedScope, '');
       }
+      return true;
     },
     [readInputRevision, recordSentMessage, resetCommandMenuState, sendMessage, setInput, updatePendingSteers],
   );
@@ -1289,10 +1295,12 @@ export function useChatComposerState({
         }
       }
 
-      // A turn is already in flight: stash this message instead of sending it.
+      // Use the CLI's input queue when this chat still owns an open stream.
       // Upload attached files now so the queued record contains durable image
       // descriptors that can be sent even if another session is open later.
-      if (isLoading) {
+      const steersIntoTurn = supportsSteering && Boolean(sessionKey) && !queuedSubmission
+        && !submitOptions?.presetBackgroundChoice && !currentInput.trimStart().startsWith('/');
+      if (isLoading || steersIntoTurn) {
         // A run can restart in the tiny gap between scheduling and flushing a
         // queued submission. Put the same durable draft back without uploading
         // its files again.
@@ -1302,13 +1310,6 @@ export function useChatComposerState({
           return;
         }
 
-        // Steering sends the message into the running turn instead of after
-        // it, when the send menu asked for that and the provider can take it.
-        // A slash command is a turn of its own, so it always waits in the queue.
-        const steersIntoTurn = submitOptions?.steerIntoTurn === true
-          && supportsSteering
-          && Boolean(sessionKey)
-          && !currentInput.trimStart().startsWith('/');
         const queuedOptions = buildSendOptions(currentInput);
         const queuedSessionKey = sessionKey;
         let uploadedAttachments: unknown[] = [];
@@ -1326,12 +1327,12 @@ export function useChatComposerState({
         }
 
         if (steersIntoTurn && queuedSessionKey) {
-          steerIntoRunningTurn({
+          const sent = steerIntoRunningTurn({
             content: currentInput,
             attachments: currentAttachments,
             uploadedAttachments,
-          }, queuedSessionKey, submittedScope, submittedRevision);
-          return;
+          }, queuedSessionKey, submittedScope, submittedRevision, submitOptions?.steerPriority ?? 'next');
+          if (sent) return;
         }
 
         await queueMessage({
@@ -1662,7 +1663,7 @@ export function useChatComposerState({
         return;
       }
       if (choice === 'steer') {
-        await handleSubmit(createFakeSubmitEvent(), undefined, { steerIntoTurn: true });
+        await handleSubmit(createFakeSubmitEvent(), undefined, { steerPriority: 'now' });
         return;
       }
       await handleSubmit(createFakeSubmitEvent(), undefined, { presetBackgroundChoice: choice });
@@ -1744,8 +1745,8 @@ export function useChatComposerState({
   // The server atomically takes the queued record. A refusal leaves it queued.
   const steerQueuedDraft = useCallback(() => {
     const target = queuedDraftSessionRef.current;
-    if (!queuedDraft || !target || !isLoading || !supportsSteering || queuedDraft.content.trimStart().startsWith('/')
-      || pendingSteersRef.current.some((steer) => steer.fromQueue)) return;
+    if (!queuedDraft || !target || !supportsSteering || queuedDraft.content.trimStart().startsWith('/')
+      || pendingSteersRef.current.some((steer) => steer.fromQueue)) return false;
     const messageId = createSteerMessageId();
     const pending: PendingSteer = {
       messageId,
@@ -1766,7 +1767,8 @@ export function useChatComposerState({
       options: { attachments: pending.uploadedAttachments },
     }) !== false;
     if (!sent) updatePendingSteers((current) => current.filter((steer) => steer.messageId !== messageId));
-  }, [isLoading, queuedDraft, sendMessage, supportsSteering, updatePendingSteers]);
+    return sent;
+  }, [queuedDraft, sendMessage, supportsSteering, updatePendingSteers]);
 
   // A voice transcript either fills the input (to edit before sending) or, when the
   // user tapped "stop and send", is submitted straight away. Mirror the value into
@@ -1916,7 +1918,8 @@ export function useChatComposerState({
       if (event.key === 'Enter') {
         if ((event.ctrlKey || event.metaKey) && !event.shiftKey) {
           event.preventDefault();
-          handleSubmit(event);
+          const sentQueue = supportsSteering && steerQueuedDraft();
+          handleSubmit(event, undefined, { steerPriority: sentQueue ? 'next' : 'now' });
         } else if (
           !event.shiftKey
           && !event.ctrlKey
@@ -1941,6 +1944,8 @@ export function useChatComposerState({
       handleSubmit,
       sendByCtrlEnter,
       sessionKey,
+      steerQueuedDraft,
+      supportsSteering,
       showCommandMenu,
       showFileDropdown,
     ],

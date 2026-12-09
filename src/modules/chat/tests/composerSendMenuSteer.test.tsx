@@ -7,10 +7,8 @@ import '@/modules/i18n';
 import ComposerSendMenu from '@/modules/chat/composer/ComposerSendMenu';
 
 /**
- * The send menu's Steer row: while a turn is written, a provider that can take
- * a message into the running turn gets a row for it right under Queue. It is
- * gated by the capability like the side-question row, and only a turn being
- * written has anything to steer — background-only work does not.
+ * The send menu offers immediate delivery when the provider can receive input
+ * on the existing process, including while background work keeps it alive.
  */
 
 const renderMenu = (
@@ -54,7 +52,7 @@ test('while a turn is written, Steer sits right under Queue and reports its choi
   const menu = open();
 
   assert.deepEqual(labels(menu), ['Queue', 'Steer', 'Side question', 'Stop']);
-  assert.match(row(menu, 'Steer').textContent ?? '', /Send into this turn; read at the next tool call/);
+  assert.match(row(menu, 'Steer now').textContent ?? '', /Send to Claude now/);
 
   fireEvent.click(row(menu, 'Steer'));
   assert.deepEqual(onSelect.mock.calls, [['steer']]);
@@ -66,8 +64,14 @@ test('a provider that cannot steer gets no Steer row', () => {
   assert.deepEqual(labels(open()), ['Queue', 'Side question', 'Stop']);
 });
 
-test('background-only work has no turn to steer, so the row is left out', () => {
+test('retained background work also offers Steer now when the process can receive input', () => {
   renderMenu('background');
+
+  assert.deepEqual(labels(open()), ['Queue', 'Steer', 'Side question', 'Send anyway']);
+});
+
+test('background work on a process that cannot receive input omits Steer now', () => {
+  renderMenu('background', { supportsSteering: false });
 
   assert.deepEqual(labels(open()), ['Queue', 'Side question', 'Send anyway']);
 });

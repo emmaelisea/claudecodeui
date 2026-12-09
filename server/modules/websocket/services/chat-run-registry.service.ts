@@ -75,8 +75,9 @@ let retainCompletedRun: (appSessionId: string) => boolean = () => false;
  * the slot alone would evict that newer run early.
  */
 function evictRunLater(run: ChatRun): void {
+  const completedAt = run.completedAt;
   const timer = setTimeout(() => {
-    if (runs.get(run.appSessionId) !== run || run.status !== 'completed') {
+    if (runs.get(run.appSessionId) !== run || run.status !== 'completed' || run.completedAt !== completedAt) {
       return;
     }
     if (retainCompletedRun(run.appSessionId)) {
@@ -101,6 +102,14 @@ function evictRunLater(run: ChatRun): void {
  * 4. Flip the run to `completed` when the terminal `complete` event passes by.
  */
 function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): NormalizedMessage | null {
+  // Claude can accept another prompt on the same writer while its background
+  // work is still alive. Preserve sequence numbers and existing subscribers.
+  if (message.kind === 'chat_run_started' && run.status === 'completed') {
+    if (runs.get(run.appSessionId) !== run) return null;
+    run.status = 'running';
+    run.startedAt = Date.now();
+    run.completedAt = null;
+  }
   // Exactly-one-complete contract: when a run is aborted the chat handler
   // emits the terminal `complete` immediately, but the killed runtime may
   // still emit its own `complete` from its exit handler moments later.

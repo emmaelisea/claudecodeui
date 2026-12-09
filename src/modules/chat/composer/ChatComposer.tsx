@@ -296,8 +296,11 @@ export default function ChatComposer({
 
   const hasQueuedDraft = Boolean(queuedDraft);
   const hasAnyInput = Boolean(input.trim() || attachedFiles.length > 0);
-  const canQueueDraft = isLoading && hasAnyInput;
-  const submitHint = canQueueDraft
+  const canSteerInput = supportsSteering && !input.trimStart().startsWith('/');
+  const canQueueDraft = isLoading && hasAnyInput && !canSteerInput;
+  const submitHint = canSteerInput
+    ? t(sendByCtrlEnter ? 'input.hintText.steerNow' : 'input.hintText.steer')
+    : canQueueDraft
     ? hasQueuedDraft
       ? t('input.hintText.appendQueued', { defaultValue: 'Enter to add to the queued message' })
       : t('input.hintText.queue', { defaultValue: 'Enter to queue your next message' })
@@ -359,19 +362,19 @@ export default function ChatComposer({
       />
 
       {pendingSteers.map((steer) => (
-        <SteeredMessageCard key={steer.messageId} steer={steer} providerLabel={providerLabel} />
+        <SteeredMessageCard key={steer.messageId} steer={steer} />
       ))}
 
       {queuedDraft && !pendingSteers.some((steer) => steer.fromQueue && steer.content === queuedDraft.content) && (
         <QueuedMessageCard
           content={queuedDraft.content}
-          readOnlyRun={isLoading && !canAbortSession}
+          readOnlyRun={isLoading && !canAbortSession && !supportsSteering}
           attachmentCount={
             queuedDraft.uploadedAttachments?.length ?? queuedDraft.attachments.length
           }
           onEdit={onEditQueuedDraft}
           onDelete={onDeleteQueuedDraft}
-          onSteer={isLoading && supportsSteering && !queuedDraft.content.trimStart().startsWith('/') && !pendingSteers.some((steer) => steer.fromQueue) ? onSteerQueuedDraft : undefined}
+          onSteer={supportsSteering && !queuedDraft.content.trimStart().startsWith('/') && !pendingSteers.some((steer) => steer.fromQueue) ? onSteerQueuedDraft : undefined}
         />
       )}
 
@@ -593,7 +596,7 @@ export default function ChatComposer({
                 hasText={Boolean(input.trim())}
                 canAbortSession={canAbortSession}
                 supportsSideQuestions={supportsSideQuestions}
-                supportsSteering={supportsSteering}
+                supportsSteering={canSteerInput}
                 sendByCtrlEnter={sendByCtrlEnter}
                 onSelect={(choice) => {
                   if (choice === 'stop') {

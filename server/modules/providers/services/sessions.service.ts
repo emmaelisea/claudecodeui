@@ -41,6 +41,7 @@ type RunningSessionEntry = {
   lastSeq: number;
   background?: true;
   canInterrupt?: false;
+  canSteer?: true;
   statusText?: string;
   tasks?: BackgroundTaskSummary[];
 };
@@ -309,17 +310,21 @@ export const sessionsService = {
           running.tasks = tasks;
           continue;
         }
-        entries.push({
+        const heldRun = chatRunRegistry.getRun(sessionId);
+        const background: RunningSessionEntry = {
           sessionId,
           provider: provider.id,
           startedAt: Math.min(...tasks.map((task) => task.startedAt)),
           // The completed run stays in the registry for a while, and a client
           // that subscribes with its lastSeq replays the tail it missed.
-          lastSeq: chatRunRegistry.getRun(sessionId)?.lastSeq ?? 0,
+          lastSeq: heldRun?.lastSeq ?? 0,
           background: true,
           canInterrupt: false,
+          ...(heldRun && provider.runtime.canSteer?.(sessionId) ? { canSteer: true } : {}),
           tasks,
-        });
+        };
+        entries.push(background);
+        runningById.set(sessionId, background);
       }
     }
 
@@ -333,14 +338,17 @@ export const sessionsService = {
         continue;
       }
 
+      const run = chatRunRegistry.getRun(session.session_id);
+      const runtime = providerRegistry.resolveProvider(session.provider as LLMProvider).runtime;
       entries.push({
         sessionId: session.session_id,
         provider: session.provider as LLMProvider,
         startedAt: live.startedAt,
-        lastSeq: chatRunRegistry.getRun(session.session_id)?.lastSeq ?? 0,
+        lastSeq: run?.lastSeq ?? 0,
         // There is no run here to abort: the turn belongs to a CLI process
         // CloudCLI does not own, so it can be reported but not interrupted.
         canInterrupt: false,
+        ...(run && runtime.canSteer?.(session.session_id) ? { canSteer: true } : {}),
         statusText: 'Running in the Claude CLI',
       });
       runningById.set(session.session_id, entries[entries.length - 1]);

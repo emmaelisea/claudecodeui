@@ -182,6 +182,8 @@
     "hintText": {
       "ctrlEnter": "Ctrl+Enter to send • Shift+Enter for new line • Tab to change modes • / for slash commands",
       "enter": "Enter to send • Shift+Enter for new line • Tab to change modes • / for slash commands",
+      "steer": "Enter to send after the current tool • Ctrl+Enter to steer now",
+      "steerNow": "Ctrl+Enter to steer now",
       "queue": "Enter to queue your next message",
       "appendQueued": "Enter to add to the queued message"
     },
@@ -191,7 +193,7 @@
     "scrollToBottom": "Scroll to bottom",
     "queue": {
       "steerNow": "Steer now",
-      "steerNowDescription": "Send this queued message into the current task immediately",
+      "steerNowDescription": "Send to Claude now. The current step may be interrupted.",
       "steerAccepted": "Sent to Claude; waiting to be read",
       "sendNext": "Queue next message",
       "append": "Add to queued message",

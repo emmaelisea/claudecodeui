@@ -318,7 +318,7 @@ test('a steering card precedes the activity tabs and input as one stack, with Ch
     })} /></UiPreferencesProvider>);
     const card = screen.getByText('先记录这个结论');
     assert.ok(screen.getByText('引导中'));
-    assert.ok(screen.getByText(/Claude 将在下一次工具调用时读取/));
+    assert.ok(screen.getByText(/已交给 Claude，等待读取/));
     const stack = container.querySelector('[data-slot="composer-input-stack"]')!;
     const tabs = stack.querySelector('[data-slot="composer-activity"]')!;
     const form = stack.querySelector('form')!;

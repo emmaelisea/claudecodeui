@@ -49,6 +49,8 @@ export interface IProviderRuntime {
    * running-sessions list falls back to chat runs alone.
    */
   listBackgroundWork?(): Array<{ sessionId: string; tasks: BackgroundTaskSummary[] }>;
+  /** Whether this runtime still has an open input stream for a session it owns. */
+  canSteer?(sessionId: string): boolean;
   /**
    * Stops one outstanding background task. Resolves false when the session has
    * no live process or that process is not tracking the task — it already
@@ -70,13 +72,10 @@ export interface IProviderRuntime {
     context: ProviderRuntimeContext,
   ): Promise<SideQuestionOutcome>;
   /**
-   * Delivers a user message into the session's running turn instead of
-   * starting a new one: the model reads it at its next tool-call boundary and
-   * carries on, with nothing stopped. `options` carries the verified
-   * `images`/`files` descriptors and the `messageId` (a UUID) the message is
-   * tracked by. Resolves false when the session has no turn that
-   * can still take it; the caller then sends it as an ordinary new turn. Only
-   * a runtime that keeps its CLI's input open during a turn implements this.
+   * Sends a prompt to the session's existing process. Priority `next` waits
+   * for the current tool step; `now` can move or interrupt that step.
+   * `options` carries verified attachments and the UUID used to track the
+   * prompt. Resolves false when the runtime cannot accept it on that process.
    */
   steer?(sessionId: string, command: string, options: AnyRecord): Promise<boolean>;
 }

@@ -568,6 +568,8 @@ export type NormalizedMessage = {
   text?: string;
   tokens?: number;
   canInterrupt?: boolean;
+  /** A completed response can leave an open input stream while background work continues. */
+  canSteer?: boolean;
   requestId?: string;
   input?: unknown;
   context?: unknown;
@@ -852,6 +854,8 @@ export type ProviderRuntimeContext = {
   // return type is the SDK's own `Query`) and a test's scripted stand-in.
   createQuery?: (input: { prompt: AsyncIterable<unknown>; options: AnyRecord }) => AsyncIterable<unknown> & {
     interrupt(): Promise<unknown>;
+    /** Move a foreground tool's work to the background without stopping it. */
+    backgroundTasks?(toolUseId: string): Promise<boolean>;
     stopTask?(taskId: string): Promise<void>;
     setPermissionMode?(mode: string): Promise<void>;
   };

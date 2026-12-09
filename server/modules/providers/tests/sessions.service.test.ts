@@ -256,6 +256,7 @@ const task = (taskId: string, startedAt: number): BackgroundTaskSummary => ({
 test('running sessions list a session whose background work outlived its turn', { concurrency: false }, async () => {
   await withIsolatedDatabase(async () => {
     sessionsDb.createAppSession('held-session', 'claude', '/tmp/running-project');
+    sessionsDb.assignProviderSessionId('held-session', 'held-native');
     // The turn ran and completed: the registry still holds the finished run.
     const run = chatRunRegistry.startRun({
       appSessionId: 'held-session', provider: 'claude', providerSessionId: null, connection: null, userId: null,
@@ -266,8 +267,8 @@ test('running sessions list a session whose background work outlived its turn', 
     assert.equal(run.status, 'completed');
 
     const tasks = [task('late', 2_000), task('early', 1_000)];
-    await withClaudeCliRegistry([], async () => await withProviders(
-      { claude: { run: async () => undefined, abort: () => false, listBackgroundWork: () => [{ sessionId: 'held-session', tasks }] } },
+    await withClaudeCliRegistry([{ pid: process.pid, sessionId: 'held-native', status: 'busy' }], async () => await withProviders(
+      { claude: { run: async () => undefined, abort: () => false, canSteer: () => true, listBackgroundWork: () => [{ sessionId: 'held-session', tasks }] } },
       async () => {
         assert.deepEqual(await sessionsService.listRunningSessions(), [{
           sessionId: 'held-session',
@@ -276,6 +277,7 @@ test('running sessions list a session whose background work outlived its turn', 
           lastSeq: run.lastSeq,
           background: true,
           canInterrupt: false,
+          canSteer: true,
           tasks,
         }]);
         assert.ok(run.lastSeq > 0, 'the finished run still reports its sequence for replay');

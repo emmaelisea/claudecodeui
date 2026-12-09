@@ -128,6 +128,8 @@
     "hintText": {
       "ctrlEnter": "Ctrl+Enter 傳送 • Shift+Enter 換行 • Tab 切換模式 • / 斜線指令",
       "enter": "Enter 傳送 • Shift+Enter 換行 • Tab 切換模式 • / 斜線指令",
+      "steer": "Enter 目前工具完成後讀取 • Ctrl+Enter 立即引導",
+      "steerNow": "Ctrl+Enter 立即引導",
       "appendQueued": "Enter 加入排隊訊息"
     },
     "clickToChangeMode": "點擊變更權限模式（或在輸入框中按 Tab）",
@@ -135,6 +137,9 @@
     "clearInput": "清空輸入",
     "scrollToBottom": "捲動到底部",
     "queue": {
+      "steerNow": "立即引導",
+      "steerNowDescription": "立即將訊息交給 Claude，可能中斷目前的步驟。",
+      "steerAccepted": "已交給 Claude，等候讀取",
       "append": "加入排隊訊息",
       "runCannotBeSteered": "目前執行無法引導，結束後傳送",
       "notCombinable": "無法將訊息加入排隊：斜線指令會單獨執行，因此無法與排隊訊息合併。請在排隊訊息送出後再傳送。"

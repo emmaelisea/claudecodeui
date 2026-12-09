@@ -245,8 +245,8 @@ test('an edit begun in another chat during the upload survives the send', async 
 });
 
 for (const [name, submitOptions] of [
-  ['queued', undefined],
-  ['steered', { steerIntoTurn: true }],
+  ['queued', { presetBackgroundChoice: 'queue' }],
+  ['steered', { steerPriority: 'now' }],
 ] as const) {
   test(`files ${name} from a chat leave the composer after a chat switch, the open chat's text stays`, async () => {
     const { view } = renderComposer(SESSION_A, undefined, { isLoading: true, supportsSteering: true });
