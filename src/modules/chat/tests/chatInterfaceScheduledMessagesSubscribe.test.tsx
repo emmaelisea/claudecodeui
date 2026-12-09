@@ -17,6 +17,9 @@ import type { Project, ProjectSession, ServerEvent } from '@/shared/types';
 
 const harness = vi.hoisted(() => ({
   sessionId: 'session-a',
+  canInterrupt: false,
+  canSteerInComposer: undefined as boolean | undefined,
+  canSteerInHook: undefined as boolean | undefined,
   schedule: vi.fn(async () => true),
   onSchedule: undefined as ((date: Date) => Promise<void>) | undefined,
   // The websocket context's own function; ChatInterface must pass this one on, not a stand-in.
@@ -32,7 +35,7 @@ vi.mock('@/modules/chat/composer/useScheduledMessages', () => ({
   useScheduledMessages: harness.useScheduledMessages,
 }));
 vi.mock('@/shared/context/WebSocketContext', () => ({
-  useWebSocket: () => ({ subscribe: harness.subscribe }),
+  useWebSocket: () => ({ subscribe: harness.subscribe, isConnected: true }),
 }));
 vi.mock('@/shared/context/SessionProtectionContext', () => ({
   useProcessingSessions: () => new Map(),
@@ -48,27 +51,37 @@ vi.mock('@/modules/task-master', () => ({
 }));
 vi.mock('@/modules/command-palette', () => ({ usePaletteOpsRegister: () => {} }));
 vi.mock('@/modules/chat/hooks/useChatProviderState', () => ({
-  useChatProviderState: () => ({ provider: 'claude', pendingPermissionRequests: [] }),
+  useChatProviderState: () => ({ provider: 'claude', pendingPermissionRequests: [], supportsSteering: true }),
 }));
 vi.mock('@/modules/chat/hooks/useChatSessionState', () => ({
   useChatSessionState: () => ({
     chatMessages: [],
     currentSessionId: harness.sessionId,
+    isProcessing: true,
+    canAbortSession: harness.canInterrupt,
     setCurrentSessionId: () => {},
     requestLatestMessages: async () => {},
   }),
 }));
 vi.mock('@/modules/chat/hooks/useChatRealtimeHandlers', () => ({ useChatRealtimeHandlers: () => {} }));
 vi.mock('@/modules/chat/hooks/useChatComposerState', () => ({
-  useChatComposerState: () => ({ input: 'for the routed chat', setInput: () => {}, textareaRef: { current: null },
-    submitDraftAction: (action: (text: string) => Promise<boolean>) => action('for the routed chat'),
-  }),
+  useChatComposerState: ({ supportsSteering }: { supportsSteering: boolean }) => {
+    harness.canSteerInHook = supportsSteering;
+    return {
+      input: 'for the routed chat', setInput: () => {}, textareaRef: { current: null },
+      submitDraftAction: (action: (text: string) => Promise<boolean>) => action('for the routed chat'),
+    };
+  },
 }));
 vi.mock('@/modules/chat/hooks/useSessionStore', () => ({ useSessionStore: () => ({}) }));
 vi.mock('@/modules/chat/transcript/ChatMessagesPane', () => ({ default: () => null }));
 vi.mock('@/modules/chat/composer/ChatComposer', () => ({
-  default: ({ onScheduleMessage }: { onScheduleMessage: (date: Date) => Promise<void> }) => {
+  default: ({ onScheduleMessage, supportsSteering }: {
+    onScheduleMessage: (date: Date) => Promise<void>;
+    supportsSteering: boolean;
+  }) => {
     harness.onSchedule = onScheduleMessage;
+    harness.canSteerInComposer = supportsSteering;
     return null;
   },
 }));
@@ -115,4 +128,20 @@ test('scheduling during a route switch cannot use the previous chat', async () =
   await act(async () => { await harness.onSchedule!(new Date('2030-01-01')); });
   assert.equal(harness.schedule.mock.calls.length, 1);
   assert.equal(harness.useScheduledMessages.mock.calls.at(-1)?.[0], 'session-b');
+});
+
+test('a detected CLI run cannot steer until the server reports an interruptible run', () => {
+  const chat = <ChatInterface isActive selectedProject={project} selectedSession={session} ws={null} sendMessage={() => {}} />;
+  const { rerender } = render(chat);
+  assert.equal(harness.canSteerInComposer, false);
+  assert.equal(harness.canSteerInHook, false);
+
+  harness.canInterrupt = true;
+  try {
+    rerender(<ChatInterface isActive selectedProject={project} selectedSession={session} ws={null} sendMessage={() => {}} />);
+    assert.equal(harness.canSteerInComposer, true);
+    assert.equal(harness.canSteerInHook, true);
+  } finally {
+    harness.canInterrupt = false;
+  }
 });

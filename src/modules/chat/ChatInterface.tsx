@@ -191,6 +191,8 @@ function ChatInterface({
     newSessionTrigger,
     currentSessionId,
   });
+  // A detected CLI process can be busy without a chat run the server can steer.
+  const canSteerSession = supportsSteering && canAbortSession && isConnected;
 
   // Brand-new conversation: the composer allocated a stable session id via
   // the session gateway before the first send. Record it locally and put it
@@ -334,7 +336,7 @@ function ChatInterface({
     sendMessage,
     isConnected,
     sendByCtrlEnter,
-    supportsSteering,
+    supportsSteering: canSteerSession,
     onSessionProcessing,
     onSessionEstablished: handleSessionEstablished,
     onFileOpen,
@@ -648,7 +650,7 @@ function ChatInterface({
           onDeleteQueuedDraft={deleteQueuedDraft}
           onSteerQueuedDraft={steerQueuedDraft}
           onSendMenuChoice={handleSendMenuChoice}
-          supportsSteering={supportsSteering}
+          supportsSteering={canSteerSession}
           pendingSteers={pendingSteers}
           attachedFiles={attachedFiles}
           onRemoveAttachment={(index) =>

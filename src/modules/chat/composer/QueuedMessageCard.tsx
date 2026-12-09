@@ -4,6 +4,7 @@ import { PencilIcon, XIcon } from 'lucide-react';
 type QueuedMessageCardProps = {
   content: string;
   attachmentCount?: number;
+  readOnlyRun?: boolean;
   onEdit: () => void;
   onDelete: () => void;
   onSteer?: () => void;
@@ -17,6 +18,7 @@ type QueuedMessageCardProps = {
 export default function QueuedMessageCard({
   content,
   attachmentCount = 0,
+  readOnlyRun = false,
   onEdit,
   onDelete,
   onSteer,
@@ -32,7 +34,9 @@ export default function QueuedMessageCard({
           <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-primary/70">
             <span>{t('input.queue.label', { defaultValue: 'Queued' })}</span>
             <span className="normal-case text-muted-foreground/60">
-              · {t('input.queue.willSend', { defaultValue: 'Will send when this finishes' })}
+              · {readOnlyRun
+                ? t('input.queue.runCannotBeSteered')
+                : t('input.queue.willSend', { defaultValue: 'Will send when this finishes' })}
             </span>
           </div>
           {/* Follow-ups queued while one waits are joined into this message, so

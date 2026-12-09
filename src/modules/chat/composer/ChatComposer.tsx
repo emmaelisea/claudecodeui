@@ -365,6 +365,7 @@ export default function ChatComposer({
       {queuedDraft && !pendingSteers.some((steer) => steer.fromQueue && steer.content === queuedDraft.content) && (
         <QueuedMessageCard
           content={queuedDraft.content}
+          readOnlyRun={isLoading && !canAbortSession}
           attachmentCount={
             queuedDraft.uploadedAttachments?.length ?? queuedDraft.attachments.length
           }
