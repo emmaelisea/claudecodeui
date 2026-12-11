@@ -145,8 +145,6 @@
     "hintText": {
       "ctrlEnter": "Ctrl+Enter 发送 • Shift+Enter 换行 • Tab 切换模式 • / 斜杠命令",
       "enter": "Enter 发送 • Shift+Enter 换行 • Tab 切换模式 • / 斜杠命令",
-      "steer": "Enter 当前工具完成后读入 • Ctrl+Enter 立即引导",
-      "steerNow": "Ctrl+Enter 立即引导",
       "queue": "Enter 排队发送下一条消息",
       "appendQueued": "Enter 添加到排队消息"
     },
@@ -348,6 +346,14 @@
     "forkFromHere": "从此处派生",
     "sendDisconnected": "连接已断开，消息未发送。请在连接恢复后重试。",
     "answeredBy": "由 {{model}} 回答"
+  },
+  "quote": {
+    "reply": "在回复中引用",
+    "replyInNewSession": "在新会话中引用",
+    "copy": "复制",
+    "menuLabel": "所选文本操作",
+    "goToSource": "跳转到被引用的消息",
+    "untitledSource": "之前的会话"
   },
   "composer": {
     "permissionUpdateFailed": "权限状态未确认，暂保留原显示：{{message}}",

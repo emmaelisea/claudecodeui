@@ -1298,7 +1298,7 @@ export function useChatComposerState({
       // Use the CLI's input queue when this chat still owns an open stream.
       // Upload attached files now so the queued record contains durable image
       // descriptors that can be sent even if another session is open later.
-      const steersIntoTurn = supportsSteering && Boolean(sessionKey) && !queuedSubmission
+      const steersIntoTurn = submitOptions?.steerPriority !== undefined && supportsSteering && Boolean(sessionKey) && !queuedSubmission
         && !submitOptions?.presetBackgroundChoice && !currentInput.trimStart().startsWith('/');
       if (isLoading || steersIntoTurn) {
         // A run can restart in the tiny gap between scheduling and flushing a
@@ -1918,6 +1918,10 @@ export function useChatComposerState({
       if (event.key === 'Enter') {
         if ((event.ctrlKey || event.metaKey) && !event.shiftKey) {
           event.preventDefault();
+          if (sendByCtrlEnter) {
+            handleSubmit(event);
+            return;
+          }
           const sentQueue = supportsSteering && steerQueuedDraft();
           handleSubmit(event, undefined, { steerPriority: sentQueue ? 'next' : 'now' });
         } else if (
@@ -2057,6 +2061,13 @@ export function useChatComposerState({
 
   const cancelEditMessage = useCallback(() => {
     setEditingAnchorId(null);
+    // The stored draft is cleared here as well as through `setInput`: a
+    // cancel made on the way out of the session (quoting into a new one)
+    // is followed by a scope change before the state write is persisted, and
+    // the edited text would otherwise be waiting as a draft on return.
+    if (draftScopeRef.current) {
+      writeDraftText(draftScopeRef.current, '');
+    }
     setInput('');
     inputValueRef.current = '';
   }, [setInput]);

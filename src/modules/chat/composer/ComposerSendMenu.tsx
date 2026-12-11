@@ -80,8 +80,7 @@ export default function ComposerSendMenu({ state, hasInput, hasText = hasInput, 
   const queueDescription = state === 'responding'
     ? t('sendMenu.queue.descriptionResponding', { defaultValue: 'Send when this turn ends' })
     : t('sendMenu.queue.descriptionBackground', { defaultValue: 'Send when the background work ends' });
-  // On a writable Claude run Enter goes to the provider, not the app queue.
-  const queueShortcut = state === 'responding' && !supportsSteering
+  const queueShortcut = state === 'responding'
     ? (sendByCtrlEnter ? (isApplePlatform ? '⌘↵' : 'Ctrl+↵') : '↵')
     : null;
   // Esc stops a running turn; background work has no key for Send anyway,
@@ -126,7 +125,7 @@ export default function ComposerSendMenu({ state, hasInput, hasText = hasInput, 
               role="menuitem"
               label={t('input.queue.steerNow')}
               description={t('input.queue.steerNowDescription')}
-              trailing={<ShortcutHint>{isApplePlatform ? '⌘↵' : 'Ctrl+↵'}</ShortcutHint>}
+              trailing={sendByCtrlEnter ? undefined : <ShortcutHint>{isApplePlatform ? '⌘↵' : 'Ctrl+↵'}</ShortcutHint>}
               onSelect={() => select('steer')}
             />
           )}

@@ -297,10 +297,8 @@ export default function ChatComposer({
   const hasQueuedDraft = Boolean(queuedDraft);
   const hasAnyInput = Boolean(input.trim() || attachedFiles.length > 0);
   const canSteerInput = supportsSteering && !input.trimStart().startsWith('/');
-  const canQueueDraft = isLoading && hasAnyInput && !canSteerInput;
-  const submitHint = canSteerInput
-    ? t(sendByCtrlEnter ? 'input.hintText.steerNow' : 'input.hintText.steer')
-    : canQueueDraft
+  const canQueueDraft = isLoading && hasAnyInput;
+  const submitHint = canQueueDraft
     ? hasQueuedDraft
       ? t('input.hintText.appendQueued', { defaultValue: 'Enter to add to the queued message' })
       : t('input.hintText.queue', { defaultValue: 'Enter to queue your next message' })

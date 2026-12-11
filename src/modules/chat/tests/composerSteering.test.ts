@@ -53,12 +53,12 @@ const fakeServer = async (url: RequestInfo | URL, init?: RequestInit): Promise<R
   return json([]);
 };
 
-type Props = { isLoading: boolean; supportsSteering: boolean };
+type Props = { isLoading: boolean; supportsSteering: boolean; sendByCtrlEnter?: boolean };
 
 const render = (initialProps: Partial<Props> = {}) => {
   const sent: Array<Record<string, unknown>> = [];
   const view = renderHook(
-    ({ isLoading, supportsSteering }: Props) => useChatComposerState({
+    ({ isLoading, supportsSteering, sendByCtrlEnter }: Props) => useChatComposerState({
       selectedProject: PROJECT,
       selectedSession: SESSION,
       currentSessionId: SESSION.id ?? null,
@@ -73,6 +73,7 @@ const render = (initialProps: Partial<Props> = {}) => {
       tokenBudget: null,
       sendMessage: (message) => { sent.push(message as Record<string, unknown>); },
       supportsSteering,
+      sendByCtrlEnter,
       scrollToBottom: () => undefined,
       addMessage: () => undefined,
       setIsUserScrolledUp: () => undefined,
@@ -243,14 +244,20 @@ test('a message the agent read before the run ended is not restored', async () =
   assert.equal(view.result.current.input, '');
 });
 
-test('Enter uses the live Claude queue and explicit Queue still waits for the whole turn', async () => {
+test('ordinary sending waits for the whole turn even when steering is available', async () => {
   const { view, sent } = render();
-  await submit(view, 'after the tool');
-  assert.equal(steerFrames(sent)[0]?.priority, 'next');
-  assert.equal(queued.size, 0);
+  await submit(view, 'after this');
+  assert.equal(steerFrames(sent).length, 0);
+  assert.equal(queued.get('session-1')?.content, 'after this');
+});
 
-  await submit(view, 'after this', true);
-  assert.equal(steerFrames(sent).length, 1);
+test('Ctrl+Enter queues when configured as the regular send shortcut', async () => {
+  const { view, sent } = render({ sendByCtrlEnter: true });
+  act(() => view.result.current.setInput('after this'));
+  await act(async () => {
+    view.result.current.handleKeyDown({ key: 'Enter', ctrlKey: true, nativeEvent: {}, preventDefault() {} } as never);
+  });
+  assert.equal(steerFrames(sent).length, 0);
   assert.equal(queued.get('session-1')?.content, 'after this');
 });
 
